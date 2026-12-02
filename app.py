@@ -1,4 +1,5 @@
 import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil, subprocess
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -28,6 +29,7 @@ main{width:min(1060px,100%);margin:auto;padding:0 28px 28px}header{direction:ltr
 
 .guide{max-width:740px;margin:24px auto 0;padding:19px 20px;border:1px solid var(--line);border-radius:21px;background:linear-gradient(135deg,#1a1927a6,#11121bc7)}.guide-head{display:flex;align-items:center;gap:10px;margin-bottom:17px}.guide-head .guide-icon{display:grid;place-items:center;width:33px;height:33px;flex-shrink:0;border:1px solid #a98bff35;border-radius:10px;background:#a98bff12;color:var(--violet)}.guide svg{width:18px;height:18px}.guide h2{font-size:14px;margin:0;font-weight:800}.guide-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.guide-step{display:flex;gap:9px;align-items:flex-start;min-width:0}.guide-step .num{display:grid;place-items:center;flex-shrink:0;width:24px;height:24px;border-radius:8px;background:#a98bff15;border:1px solid #a98bff25;color:#c4adff;font-size:11px;font-weight:800;direction:ltr}.guide-step strong{font-size:12px;display:block;line-height:1.6}.guide-step p{margin:4px 0 0;font-size:11px;color:var(--muted);line-height:1.85}.guide-example{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:13px;margin-top:16px;font-size:11px;color:var(--muted)}.guide-example code{direction:ltr;display:inline-block;max-width:100%;overflow-wrap:anywhere;background:#0d0e17;border:1px solid #ffffff0d;color:#d4c5ff;border-radius:7px;padding:4px 8px;font-size:10px}.guide-example .or{color:#777d97}.guide-step:hover .num{background:#a98bff30}.guide-step .num{transition:background .2s}@media(max-width:520px){.guide{padding:15px;margin-top:18px}.guide-head{margin-bottom:13px}.guide-grid{grid-template-columns:1fr;gap:12px}.guide-step p{margin:2px 0 0}.guide-example{gap:6px}}
 .identity{min-width:0}.author-name{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}.stat{min-width:0}@media(max-width:520px){.stat{padding:10px 4px}.stat b{font-size:22px}}
+.profile-card{padding:0 0 17px;border-bottom:1px solid var(--line)}.profile-identity{display:flex;align-items:center;gap:12px;min-width:0}.profile-avatar{width:58px;height:58px;flex:0 0 58px;border:2px solid #a98bff75;border-radius:50%;background:linear-gradient(145deg,#32284d,#201d32);color:#d3c2ff;display:grid;place-items:center;font-weight:850;direction:ltr;overflow:hidden}.profile-avatar img{width:100%;height:100%;object-fit:cover}.profile-bio{font-size:13px;line-height:1.8;color:#c3c3d4;white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0 0}.profile-numbers{display:flex;justify-content:space-around;text-align:center;margin-top:16px;gap:10px}.profile-numbers b,.profile-numbers span{display:block}.profile-numbers b{font-size:18px;direction:ltr}.profile-numbers span{color:var(--muted);font-size:11px;margin-top:3px}.verified{color:var(--aqua);font-size:14px}.profile-identity .account{font-size:clamp(14px,4vw,20px)}@media(max-width:520px){.profile-avatar{width:46px;height:46px;flex-basis:46px}.profile-identity{gap:8px}.success-chip{font-size:10px;padding:5px 8px}}
 </style>
 </head>
 <body><div class="bg-grid" aria-hidden="true"></div><main>
@@ -81,8 +83,20 @@ function particles(){
 function begin(name){clearInterval(clock);cancelAnimationFrame(animationFrame);loader.hidden=false;loader.classList.remove('done');document.querySelector('#loader-account').textContent='@'+name;title.textContent='لحظات وتظهر الستوري';tip.textContent=tips[0];elapsed.textContent='00:00';liveLabel.textContent='LIVE REQUEST';started=performance.now();clock=setInterval(()=>{const n=Math.floor((performance.now()-started)/1000);elapsed.textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');tip.textContent=tips[Math.floor(n/5)%tips.length];if(n>=30)title.textContent='لسه بنستنى نتيجة الطلب';},1000);particles();requestAnimationFrame(()=>loader.scrollIntoView({behavior:reduce?'auto':'smooth',block:'nearest'}))}
 function end(ok){clearInterval(clock);cancelAnimationFrame(animationFrame);if(!ok){loader.hidden=true;return Promise.resolve()}loader.classList.add('done');title.textContent='وصلت النتائج!';tip.textContent='النتائج المتاحة بالأسفل.';liveLabel.textContent='RESPONSE RECEIVED';return new Promise(resolve=>setTimeout(()=>{loader.hidden=true;resolve()},reduce?0:480))}
 function node(tag,cls,value){const e=document.createElement(tag);if(cls)e.className=cls;if(value!==undefined)e.textContent=value;return e}
+function enrichProfile(name,card,identity,avatar){
+ fetch('/api/profile?username='+encodeURIComponent(name),{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(d=>{
+ if(!card.isConnected)return;
+ const p=d.profile||{};
+ if(p.full_name){const current=identity.querySelector('.author-name');if(current)current.textContent=p.full_name;else identity.append(node('div','author-name',p.full_name))}
+ if(p.verified===true){const mark=node('span','verified',' ✓');mark.title='حساب موثّق';identity.querySelector('.account').append(mark)}
+ if(p.avatar&&p.avatar.startsWith('/api/media/')){const img=document.createElement('img');img.alt='صورة الحساب';img.onload=()=>{if(avatar.isConnected)avatar.replaceChildren(img)};img.src=p.avatar}
+ if(p.bio)card.append(node('p','profile-bio',p.bio));
+ const values=[['المنشورات',p.posts],['المتابعون',p.followers],['يتابع',p.following]].filter(x=>Number.isInteger(x[1])&&x[1]>=0);
+ if(values.length){const numbers=node('div','profile-numbers');for(const [label,value] of values){const e=node('div');e.append(node('b','',new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(value)),node('span','',label));e.title=value.toLocaleString('en-US');numbers.append(e)}card.append(numbers)}
+ }).catch(()=>{});
+}
 function showResults(d){const all=d.items||[],ready=all.filter(i=>i.available).length;info.hidden=false;
-const head=node('div','summary-head');const identity=node('div','identity');identity.append(node('div','account','@'+d.username));if(typeof d.author==='string'&&d.author.trim()&&d.author.trim().replace(/^@/,'').toLowerCase()!==d.username.toLowerCase())identity.append(node('div','author-name',d.author));head.append(identity,node('span','success-chip',ready+' جاهزة للتحميل'));info.append(head);
+const head=node('div','summary-head');const identity=node('div','identity');identity.append(node('div','account','@'+d.username));if(typeof d.author==='string'&&d.author.trim()&&d.author.trim().replace(/^@/,'').toLowerCase()!==d.username.toLowerCase())identity.append(node('div','author-name',d.author));const avatar=node('div','profile-avatar',d.username.slice(0,2).toUpperCase());avatar.setAttribute('aria-label','رمز الحساب');const group=node('div','profile-identity');group.append(avatar,identity);head.append(group,node('span','success-chip',ready+' جاهزة للتحميل'));const card=node('div','profile-card');card.append(head);info.append(card);if(all.length)enrichProfile(d.username,card,identity,avatar);
 const stats=node('div','stats');for(const [label,value] of [['النتائج',all.length],['الفيديوهات',all.filter(i=>i.type==='video').length],['الصور',all.filter(i=>i.type==='image').length]]){const cell=node('div','stat');cell.append(node('b','',value),node('span','',label));stats.append(cell)}info.append(stats);
 if(d.limit_reached)info.append(node('p','limit-note','تم عرض النتائج المتاحة حالياً. قد توجد ستوريات إضافية.'));
 status.textContent=all.length?'':'لم تظهر أي ستوري متاحة.';
@@ -226,6 +240,69 @@ def stories(name, maximum=20):
     except Exception as e:
         print("GIS_ERROR",type(e).__name__,flush=True)
         return 502,{"error":"تعذر الاتصال بخدمة الستوري"}
+profile_cache={}
+profile_slots=threading.BoundedSemaphore(2)
+def profile_count(v):
+    return v if isinstance(v,int) and not isinstance(v,bool) and v>=0 else None
+def profile_text(v,n):
+    return v.strip()[:n] if isinstance(v,str) and v.strip() else None
+def profile_avatar(url):
+    if not isinstance(url,str) or not valid_url(url): return None
+    try:
+        b,mime=fetch_media(url,"image")
+        if len(b)>2*1024*1024: return None
+        return "/api/media/"+store_media(b,mime)
+    except Exception: return None
+class ProfileMeta(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta={}
+    def handle_starttag(self,tag,attrs):
+        if tag=="meta":
+            a=dict(attrs);k=a.get("property") or a.get("name")
+            if k and isinstance(a.get("content"),str): self.meta[k]=a["content"]
+def fetch_profile(name):
+    key=os.getenv("INSCRAPE_KEY","").strip()
+    if key:
+        url="https://api.inscrape.dev/v1/instagram/profile?"+urllib.parse.urlencode({"handle":name})
+        req=urllib.request.Request(url,headers={"x-api-key":key,"Accept":"application/json","User-Agent":"StoryDrop/1.0"})
+        with opener.open(req,timeout=12) as response:
+            raw=response.read(1024*1024+1)
+        if len(raw)>1024*1024: raise ValueError("Oversize profile")
+        obj=json.loads(raw)
+        if isinstance(obj,dict) and isinstance(obj.get("data"),dict): obj=obj["data"]
+        if not isinstance(obj,dict) or str(obj.get("handle",obj.get("username",""))).lower()!=name or obj.get("is_private") is not False: return {}
+        return {"full_name":profile_text(obj.get("full_name"),150),"bio":profile_text(obj.get("biography"),500),"followers":profile_count(obj.get("follower_count")),"following":profile_count(obj.get("following_count")),"posts":profile_count(obj.get("media_count")),"verified":obj.get("is_verified") is True,"avatar":profile_avatar(obj.get("profile_pic_url"))}
+    # Use only the publicly served HTML metadata, without login or bypass.
+    req=urllib.request.Request("https://www.instagram.com/"+name+"/",headers={"Accept":"text/html","User-Agent":"StoryDrop/1.0"})
+    with opener.open(req,timeout=8) as response:
+        raw=response.read(1024*1024+1)
+    if len(raw)>1024*1024: return {}
+    p=ProfileMeta();p.feed(raw.decode("utf-8","replace"))
+    title=p.meta.get("og:title","")
+    match=re.search(r"^(.*?)\s*\(@"+re.escape(name)+r"\)",title,re.I)
+    if not match: return {}
+    return {"full_name":profile_text(match.group(1),150),"avatar":profile_avatar(p.meta.get("og:image"))}
+def get_profile(name):
+    now=time.monotonic()
+    with lock:
+        old=profile_cache.get(name)
+        if old and old[0]>now: return old[1]
+    if not profile_slots.acquire(False): return {}
+    try:
+        result=fetch_profile(name)
+        result={k:v for k,v in result.items() if v is not None}
+        with lock:
+            if len(profile_cache)>=128: profile_cache.clear()
+            profile_cache[name]=(now+(300 if result else 60),result)
+        return result
+    except Exception as e:
+        print("PROFILE_UNAVAILABLE",type(e).__name__,flush=True)
+        with lock:
+            if len(profile_cache)>=128: profile_cache.clear()
+            profile_cache[name]=(now+60,{})
+        return {}
+    finally: profile_slots.release()
 def startup_probe():
     # No paid lookup on restart; deterministic range/metadata smoke checks only.
     print("STORYDROP_ALL_ENABLED max_results=20",flush=True)
@@ -289,6 +366,14 @@ class Handler(BaseHTTPRequestHandler):
                 if v[0]<now: lookup_cache.pop(k,None)
             for k,v in list(last.items()):
                 if now-v>60: last.pop(k,None)
+        if p.path=="/api/profile":
+            name=q.get("username",[""])[0].strip().removeprefix("@").lower()
+            if not re.fullmatch(r"[a-zA-Z0-9._]{1,30}",name): return self.j(400,{"error":"اسم المستخدم غير صالح"})
+            with lock:
+                found=lookup_cache.get(name)
+                allowed=bool(found and found[0]>now and found[1].get("items"))
+            if not allowed: return self.j(200,{"profile":{}})
+            return self.j(200,{"profile":get_profile(name)})
         if p.path=="/api/stories":
             name=q.get("username",[""])[0].strip().removeprefix("@")
             if not re.fullmatch(r"[a-zA-Z0-9._]{1,30}",name): return self.j(400,{"error":"اسم المستخدم غير صالح"})
