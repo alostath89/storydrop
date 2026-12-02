@@ -14,7 +14,7 @@ workers=ThreadPoolExecutor(max_workers=2)
 slots=threading.BoundedSemaphore(2)
 def valid_url(url):
     u=urllib.parse.urlsplit(url)
-    return u.scheme=="https" and not u.username and not u.password and u.port in (None,443) and any(u.hostname and (u.hostname==d or u.hostname.endswith("."+d)) for d in ("cdninstagram.com","fbcdn.net"))
+    return u.scheme=="https" and not u.username and not u.password and u.port in (None,443) and any(u.hostname and (u.hostname==d or u.hostname.endswith("."+d)) for d in ("cdninstagram.com","fbcdn.net")) or (u.scheme=="https" and not u.username and not u.password and u.port in (None,443) and u.hostname in ("instapdown.com","www.instapdown.com") and u.path.startswith(("/api/","/media/","/download/")))
 def provider_payload(name):
     req=urllib.request.Request("https://instapdown.com/api/download",
         data=json.dumps({"url":"https://www.instagram.com/"+name+"/","variant":"story"}).encode(),
@@ -50,14 +50,17 @@ def stories(name):
         print("StoryDrop provider error",type(e).__name__,flush=True)
         return 502,{"error":"تعذر الحصول على استجابة صحيحة من خدمة الستوري"}
     print("StoryDrop provider schema", list(data.keys())[:20] if isinstance(data,dict) else "list", "rows",len(rows), "first item fields",list(rows[0].keys())[:25] if rows and isinstance(rows[0],dict) else "",flush=True)
+    print("STORYDROP_PROVIDER_SOURCE",str(data.get("source",""))[:100] if isinstance(data,dict) else "", "url hosts",[(str(urllib.parse.urlsplit(x.get("url","")).hostname or "relative"),urllib.parse.urlsplit(x.get("url","")).scheme,str(x.get("kind",""))[:30]) for x in rows[:5] if isinstance(x,dict) and isinstance(x.get("url"),str)],flush=True)
     items=[]
     for s in rows[:50]:
         if isinstance(s,str): s={"url":s}
         if not isinstance(s,dict): continue
-        kind=str(s.get("type") or s.get("media_type") or s.get("format") or "").lower()
+        kind=str(s.get("kind") or s.get("type") or s.get("media_type") or s.get("format") or "").lower()
         video_url=s.get("video_url") or s.get("videoUrl")
         url=video_url or s.get("download_url") or s.get("downloadUrl") or s.get("media_url") or s.get("mediaUrl") or s.get("url") or s.get("image_url") or s.get("imageUrl") or s.get("src")
-        if not isinstance(url,str) or not valid_url(url): continue
+        if not isinstance(url,str): continue
+        if url.startswith("/") and not url.startswith("//"): url=urllib.parse.urljoin("https://instapdown.com/",url)
+        if not valid_url(url): continue
         video=bool(video_url) or kind in ("video","mp4","2","video/mp4") or urllib.parse.urlsplit(url).path.lower().endswith(".mp4")
         token=uuid.uuid4().hex
         with lock: cache[token]=(url,time.monotonic()+600)
