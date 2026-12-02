@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             status=200
             range_header=self.headers.get("Range")
             if range_header:
-                m=re.fullmatch(r"bytes=(\\d*)-(\\d*)",range_header.strip())
+                m=re.fullmatch(r"bytes=(\d*)-(\d*)",range_header.strip())
                 if m and (m.group(1) or m.group(2)):
                     if m.group(1):
                         start=int(m.group(1));end=min(size-1,int(m.group(2))) if m.group(2) else size-1
