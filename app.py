@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 PAGE = """<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>StoryDrop</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#181925;font:16px system-ui,sans-serif}main{max-width:820px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;direction:ltr;font-weight:850;font-size:24px}small{font-size:12px;color:#737386}section.hero{text-align:center;padding:50px 0 18px}h1{font-size:clamp(32px,6vw,50px);line-height:1.25;margin:14px 0}p{color:#626477;line-height:1.8}.eyebrow{color:#6945d7;font-size:12px;font-weight:bold}.panel{padding:22px;background:white;border:1px solid #e6e6ef;border-radius:23px;box-shadow:0 14px 45px #24204d0b}label{display:block;margin-bottom:10px;font-weight:bold;font-size:14px}form{display:flex;gap:10px}input{flex:1;min-width:0;direction:ltr;padding:15px;border:1px solid #dddde8;border-radius:12px;font:inherit;background:#f5f5f9}button,a.download{background:#6945d7;color:white;border:0;border-radius:12px;padding:15px 20px;font:inherit;font-weight:bold;text-decoration:none;text-align:center}button:disabled{opacity:.6}#status{text-align:center;margin:22px 0;color:#626477}#results{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}article{padding:10px;border:1px solid #e6e6ef;background:white;border-radius:16px}img,video{width:100%;aspect-ratio:9/16;object-fit:contain;background:#eee;border-radius:10px;display:block}a.download{display:block;margin-top:8px}footer{text-align:center;color:#898b99;margin-top:40px;font-size:12px}@media(max-width:520px){main{padding:18px}form{flex-direction:column}}
 </style><main><header>storydrop.<small>أداة تعليمية</small></header><section class="hero"><div class="eyebrow">INSTAGRAM STORY DOWNLOADER</div><h1>الستوري اللي بدك إياها<br>بمكان واحد.</h1><p>استعرض الستوري العامة واحفظ المحتوى المسموح لك باستخدامه.</p></section><section class="panel"><label for="name">اسم مستخدم إنستغرام</label><form><input id="name" placeholder="@username" autocomplete="off" autocapitalize="none" maxlength="31" required><button>عرض الستوري</button></form><p><small>للمحتوى الخاص بك أو الذي لديك إذن بحفظه. الحسابات الخاصة غير مدعومة. النسخة التجريبية تعرض حتى 3 عناصر في الطلب.</small></p></section><div id="status" role="status"></div><div id="results"></div><footer>StoryDrop · مشروع تعليمي مستقل</footer></main><script>
-const form=document.querySelector('form'),btn=form.querySelector('button'),status=document.querySelector('#status'),results=document.querySelector('#results');form.onsubmit=async e=>{e.preventDefault();results.replaceChildren();btn.disabled=true;status.textContent='جاري البحث…';try{let r=await fetch('/api/stories?username='+encodeURIComponent(document.querySelector('#name').value.trim().replace(/^@/,'')));let d=await r.json();if(!r.ok)throw Error(d.error);status.textContent=d.items.length?'الستوري المتاحة: '+d.items.length:'لم تظهر أي ستوري متاحة.';for(const i of d.items){let c=document.createElement('article'),m=document.createElement(i.type==='video'?'video':'img');m.src=i.preview;if(i.type==='video'){m.controls=true;m.playsInline=true;m.preload='metadata'}let a=document.createElement('a');a.className='download';a.href=i.download;a.textContent='تحميل ↓';c.append(m,a);results.append(c)}}catch(e){status.textContent=e.message}finally{btn.disabled=false}};
+const form=document.querySelector('form'),btn=form.querySelector('button'),status=document.querySelector('#status'),results=document.querySelector('#results');form.onsubmit=async e=>{e.preventDefault();results.replaceChildren();btn.disabled=true;status.textContent='جاري البحث…';try{let r=await fetch('/api/stories?username='+encodeURIComponent(document.querySelector('#name').value.trim().replace(/^@/,'')));let d=await r.json();if(!r.ok)throw Error(d.error);status.textContent=d.items.length?'الستوري المتاحة: '+d.items.length:'لم تظهر أي ستوري متاحة.';for(const i of d.items){let c=document.createElement('article'),m=document.createElement(i.type==='video'?'video':'img');m.src=i.preview;m.onerror=()=>{status.textContent='تعذر تشغيل المعاينة. جرّب تحميل الملف.'};if(i.type==='video'){m.controls=true;m.playsInline=true;m.preload='metadata'}let a=document.createElement('a');a.className='download';a.href=i.download;a.textContent='تحميل ↓';c.append(m,a);results.append(c)}}catch(e){status.textContent=e.message}finally{btn.disabled=false}};
 </script></html>"""
 cache={}
 lock=threading.Lock()
@@ -20,6 +20,43 @@ def valid_url(url):
         u=urllib.parse.urlsplit(url)
         return u.scheme=="https" and not u.username and not u.password and u.port in (None,443) and any(u.hostname and (u.hostname==d or u.hostname.endswith("."+d)) for d in ("cdninstagram.com","fbcdn.net","rapidcdn.app","getinsaver.com"))
     except ValueError: return False
+MEDIA_LIMIT=32*1024*1024
+CACHE_LIMIT=96*1024*1024
+def fetch_media(url,kind):
+    for _ in range(6):
+        if not valid_url(url): raise ValueError("Unapproved media host")
+        req=urllib.request.Request(url,headers={"User-Agent":"StoryDrop/1.0","Accept":"video/mp4,image/*,application/octet-stream;q=0.9,*/*;q=0.1"})
+        try:
+            response=opener.open(req,timeout=25)
+        except urllib.error.HTTPError as e:
+            print("GIS_MEDIA_HTTP",e.code,"host",urllib.parse.urlsplit(url).hostname,"mime",e.headers.get_content_type(),flush=True)
+            if e.code in (301,302,303,307,308) and e.headers.get("Location"):
+                url=urllib.parse.urljoin(url,e.headers["Location"])
+                e.close()
+                continue
+            e.close()
+            raise
+        with response as res:
+            if int(res.headers.get("Content-Length","0"))>MEDIA_LIMIT: raise ValueError("Media too large")
+            mime=res.headers.get_content_type()
+            b=res.read(MEDIA_LIMIT+1)
+            if len(b)>MEDIA_LIMIT: raise ValueError("Media too large")
+            if len(b)>=12 and b[4:8]==b"ftyp": mime="video/mp4"
+            elif b.startswith(b"\xff\xd8\xff"): mime="image/jpeg"
+            elif b.startswith(b"\x89PNG\r\n\x1a\n"): mime="image/png"
+            elif b[:4]==b"RIFF" and b[8:12]==b"WEBP": mime="image/webp"
+            else: raise ValueError("Unrecognized media bytes: "+mime)
+            if (kind=="video")!=(mime=="video/mp4"): raise ValueError("Unexpected media type")
+            print("GIS_MEDIA_OK",res.status,mime,len(b),flush=True)
+            return b,mime
+    raise ValueError("Too many redirects")
+def store_media(b,mime):
+    token=uuid.uuid4().hex
+    with lock:
+        while cache and sum(len(v[0]) for v in cache.values())+len(b)>CACHE_LIMIT:
+            cache.pop(next(iter(cache)))
+        cache[token]=(b,time.monotonic()+600,mime)
+    return token
 def provider_payload(name, maximum):
     key=os.getenv("GIS_KEY","").strip()
     if not key: raise RuntimeError("Missing provider key")
@@ -27,7 +64,7 @@ def provider_payload(name, maximum):
         data=json.dumps({"service":"instagram-story","url":"https://www.instagram.com/stories/"+name+"/","max_results":maximum}).encode(),
         headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"StoryDrop/1.0"},
         method="POST")
-    with opener.open(req,timeout=110) as response:
+    with opener.open(req,timeout=130) as response:
         raw=response.read(2*1024*1024+1)
         if len(raw)>2*1024*1024: raise ValueError("Oversize response")
         return json.loads(raw)
@@ -36,7 +73,7 @@ def stories(name, maximum=3):
     name=name.lower()
     with lock:
         found=lookup_cache.get(name)
-        if found and found[0]>time.monotonic(): return 200,found[1]
+        if found and found[0]>time.monotonic() and all(i["preview"].rsplit("/",1)[-1] in cache for i in found[1]["items"]): return 200,found[1]
         maximum=min(maximum,trial_remaining)
         if maximum<1: return 429,{"error":"انتهى حد الاختبار المؤقت"}
         trial_remaining-=maximum
@@ -54,10 +91,14 @@ def stories(name, maximum=3):
             kind=row.get("type")
             url=row.get("url")
             if kind not in ("image","video") or not isinstance(url,str) or not valid_url(url): continue
-            token=uuid.uuid4().hex
-            with lock: cache[token]=(url,time.monotonic()+600)
+            try:
+                b,mime=fetch_media(url,kind)
+                token=store_media(b,mime)
+            except Exception as e:
+                print("GIS_MEDIA_FAIL",type(e).__name__,flush=True)
+                continue
             items.append({"type":kind,"preview":"/api/media/"+token,"download":"/api/media/"+token+"?download=1"})
-        if rows and not items: return 502,{"error":"الخدمة أعادت وسائط لكن روابطها غير مدعومة"}
+        if rows and not items: return 502,{"error":"وجدنا الستوري لكن خدمة الوسائط لم ترسل ملفاً صالحاً للتشغيل"}
         result={"items":items}
         with lock: lookup_cache[name]=(time.monotonic()+300,result)
         return 200,result
@@ -84,9 +125,8 @@ def startup_probe():
         print("GIS_CHECK",code,"items",len(result.get("items",[])),flush=True)
         if code==200 and result.get("items"):
             token=result["items"][0]["preview"].rsplit("/",1)[-1]
-            with lock: url=cache[token][0]
-            with opener.open(urllib.request.Request(url,headers={"Range":"bytes=0-1023"}),timeout=20) as res:
-                print("GIS_MEDIA_CHECK",res.status,res.headers.get_content_type(),len(res.read(1024)),flush=True)
+            with lock: b,_,mime=cache[token]
+            print("GIS_MEDIA_CHECK",200,mime,len(b),flush=True)
     except Exception as e: print("GIS_CHECK_FAILED",type(e).__name__,flush=True)
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
@@ -97,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
     def j(self,code,data):
         self.send(code,json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8")
     def do_HEAD(self):
+        if urllib.parse.urlsplit(self.path).path.startswith("/api/media/"): return self.do_GET()
         self.send_response(200 if self.path=="/" else 404);self.end_headers()
     def do_GET(self):
         p=urllib.parse.urlsplit(self.path)
@@ -119,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             if not slots.acquire(False): return self.j(429,{"error":"الخادم مشغول، حاول بعد قليل"})
             f=workers.submit(stories,name)
             f.add_done_callback(lambda _:slots.release())
-            try: code,result=f.result(timeout=120)
+            try: code,result=f.result(timeout=160)
             except Exception as e:
                 print("Instagram request failed:",type(e).__name__,flush=True)
                 return self.j(502,{"error":"تعذر الاتصال بخدمة الستوري الخارجية"})
@@ -127,19 +168,34 @@ class Handler(BaseHTTPRequestHandler):
         if p.path.startswith("/api/media/"):
             with lock: item=cache.get(p.path.rsplit("/",1)[-1])
             if not item: return self.j(404,{"error":"انتهت صلاحية الرابط"})
-            try:
-                with opener.open(item[0],timeout=20) as r:
-                    mime=r.headers.get_content_type()
-                    exts={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","video/mp4":"mp4"}
-                    if mime not in exts: return self.j(502,{"error":"وسائط غير مدعومة"})
-                    maxsize=25*1024*1024
-                    if int(r.headers.get("Content-Length","0"))>maxsize: return self.j(413,{"error":"الملف كبير"})
-                    b=r.read(maxsize+1)
-                    if len(b)>maxsize: return self.j(413,{"error":"الملف كبير"})
-            except Exception: return self.j(502,{"error":"تعذر جلب الوسائط"})
-            self.send_response(200);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff")
-            if "download" in q or p.query=="download=1": self.send_header("Content-Disposition",'attachment; filename="story.'+exts[mime]+'"')
-            self.end_headers();self.wfile.write(b);return
+            data,expires,mime=item
+            exts={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","video/mp4":"mp4"}
+            size=len(data)
+            start,end=0,size-1
+            status=200
+            range_header=self.headers.get("Range")
+            if range_header:
+                m=re.fullmatch(r"bytes=(\\d*)-(\\d*)",range_header.strip())
+                if m and (m.group(1) or m.group(2)):
+                    if m.group(1):
+                        start=int(m.group(1));end=min(size-1,int(m.group(2))) if m.group(2) else size-1
+                    else:
+                        start=max(0,size-int(m.group(2)))
+                    if start<=end and start<size: status=206
+                    else: m=None
+                if not m or status!=206:
+                    self.send_response(416);self.send_header("Content-Range",f"bytes */{size}");self.send_header("Content-Length","0");self.end_headers();return
+            self.send_response(status)
+            self.send_header("Content-Type",mime)
+            self.send_header("Content-Length",str(end-start+1))
+            self.send_header("Accept-Ranges","bytes")
+            if status==206: self.send_header("Content-Range",f"bytes {start}-{end}/{size}")
+            self.send_header("Cache-Control","private, max-age=60")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Disposition",('attachment' if "download" in q else 'inline')+'; filename="story.'+exts[mime]+'"')
+            self.end_headers()
+            if self.command!="HEAD": self.wfile.write(data[start:end+1])
+            return
         self.j(404,{"error":"غير موجود"})
 if __name__=="__main__":
     threading.Thread(target=startup_probe,daemon=True).start()
