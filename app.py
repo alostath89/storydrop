@@ -1,4 +1,4 @@
-import os, json, re, time, threading, uuid, urllib.request, urllib.parse
+import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -15,25 +15,67 @@ slots=threading.BoundedSemaphore(2)
 def valid_url(url):
     u=urllib.parse.urlsplit(url)
     return u.scheme=="https" and not u.username and not u.password and u.port in (None,443) and any(u.hostname and (u.hostname==d or u.hostname.endswith("."+d)) for d in ("cdninstagram.com","fbcdn.net"))
+def provider_payload(name):
+    req=urllib.request.Request("https://instapdown.com/api/download",
+        data=json.dumps({"url":"https://www.instagram.com/"+name+"/","variant":"story"}).encode(),
+        headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"StoryDrop/1.1"},
+        method="POST")
+    with opener.open(req,timeout=25) as response:
+        raw=response.read(2*1024*1024+1)
+        if len(raw)>2*1024*1024: raise ValueError("Oversize response")
+        return json.loads(raw)
+def rows_from(data):
+    if isinstance(data,list): return data
+    if not isinstance(data,dict): raise ValueError("Invalid provider response")
+    if data.get("is_private") is True or data.get("private") is True:
+        raise PermissionError("Private profile")
+    if data.get("success") is False or data.get("ok") is False or data.get("error"):
+        raise ValueError("Provider rejected request")
+    for k in ("stories","items","media","downloads","results","data","result"):
+        if isinstance(data.get(k),(list,dict)):
+            try: return rows_from(data[k])
+            except ValueError: continue
+    raise ValueError("Unknown response schema")
 def stories(name):
-    from instagrapi import Client
-    cl=Client()
-    user=cl.user_info_by_username(name)
-    if user.is_private:
-        return 403, {"error":"الحسابات الخاصة غير مدعومة"}
-    data=cl.user_stories(str(user.pk))
+    try:
+        data=provider_payload(name)
+        rows=rows_from(data)
+    except urllib.error.HTTPError as e:
+        print("StoryDrop provider HTTP",e.code,flush=True)
+        if e.code==422: return 422,{"error":"الحساب الخاص أو الستوري غير المتاحة لا يمكن جلبها"}
+        if e.code==429: return 429,{"error":"خدمة الستوري مشغولة حالياً"}
+        return 502,{"error":"خدمة جلب الستوري الخارجية غير متاحة حالياً"}
+    except PermissionError: return 403,{"error":"الحسابات الخاصة غير مدعومة"}
+    except Exception as e:
+        print("StoryDrop provider error",type(e).__name__,flush=True)
+        return 502,{"error":"تعذر الحصول على استجابة صحيحة من خدمة الستوري"}
+    print("StoryDrop provider schema", list(data.keys())[:20] if isinstance(data,dict) else "list", "rows",len(rows), "first item fields",list(rows[0].keys())[:25] if rows and isinstance(rows[0],dict) else "",flush=True)
     items=[]
-    for s in data[:50]:
-        video=s.media_type==2
-        url=str(s.video_url if video else s.thumbnail_url or "")
-        if not valid_url(url): continue
+    for s in rows[:50]:
+        if isinstance(s,str): s={"url":s}
+        if not isinstance(s,dict): continue
+        kind=str(s.get("type") or s.get("media_type") or s.get("format") or "").lower()
+        video_url=s.get("video_url") or s.get("videoUrl")
+        url=video_url or s.get("download_url") or s.get("downloadUrl") or s.get("media_url") or s.get("mediaUrl") or s.get("url") or s.get("image_url") or s.get("imageUrl") or s.get("src")
+        if not isinstance(url,str) or not valid_url(url): continue
+        video=bool(video_url) or kind in ("video","mp4","2","video/mp4") or urllib.parse.urlsplit(url).path.lower().endswith(".mp4")
         token=uuid.uuid4().hex
-        with lock:
-            cache[token]=(url,time.monotonic()+600)
+        with lock: cache[token]=(url,time.monotonic()+600)
         items.append({"type":"video" if video else "image","preview":"/api/media/"+token,"download":"/api/media/"+token+"?download=1"})
-    if data and not items:
-        return 502,{"error":"لم تتوفر روابط وسائط صالحة"}
+    if rows and not items: return 502,{"error":"وصلت بيانات لكن لم تتوفر روابط وسائط صالحة"}
     return 200,{"items":items}
+def startup_probe():
+    # Temporary deployment check; logs counts/status only, never media URLs.
+    try:
+        code,result=stories("madhoun95")
+        print("STORYDROP_CHECK",code,"items",len(result.get("items",[])),flush=True)
+        if code==200 and result.get("items"):
+            token=result["items"][0]["preview"].rsplit("/",1)[-1]
+            with lock: url=cache[token][0]
+            req=urllib.request.Request(url,headers={"Range":"bytes=0-1023"})
+            with opener.open(req,timeout=15) as res:
+                print("STORYDROP_MEDIA_CHECK",res.status,res.headers.get_content_type(),len(res.read(1024)),flush=True)
+    except Exception as e: print("STORYDROP_CHECK_FAILED",type(e).__name__,flush=True)
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 opener=urllib.request.build_opener(NoRedirect())
@@ -46,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
         p=urllib.parse.urlsplit(self.path)
         q=urllib.parse.parse_qs(p.query)
         if p.path=="/": return self.send(200,PAGE.encode(),"text/html; charset=utf-8")
-        if p.path=="/api/status": return self.j(200,{"service":"StoryDrop","mode":"anonymous","live_instagram_verified":False})
+        if p.path=="/api/status": return self.j(200,{"service":"StoryDrop","mode":"public_api","provider":"Instapdown"})
         now=time.monotonic()
         with lock:
             for k,v in list(cache.items()):
@@ -66,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
             try: code,result=f.result(timeout=40)
             except Exception as e:
                 print("Instagram request failed:",type(e).__name__,flush=True)
-                return self.j(502,{"error":"تعذر جلب الستوري دون تسجيل دخول: "+type(e).__name__})
+                return self.j(502,{"error":"تعذر الاتصال بخدمة الستوري الخارجية"})
             return self.j(code,result)
         if p.path.startswith("/api/media/"):
             with lock: item=cache.get(p.path.rsplit("/",1)[-1])
@@ -86,4 +128,5 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers();self.wfile.write(b);return
         self.j(404,{"error":"غير موجود"})
 if __name__=="__main__":
+    threading.Thread(target=startup_probe,daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","10000"))),Handler).serve_forever()
