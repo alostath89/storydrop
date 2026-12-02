@@ -25,7 +25,7 @@ def provider_payload(name, maximum):
     if not key: raise RuntimeError("Missing provider key")
     req=urllib.request.Request("https://developers.getinsaver.com/v1/resolve",
         data=json.dumps({"service":"instagram-story","url":"https://www.instagram.com/stories/"+name+"/","max_results":maximum}).encode(),
-        headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json"},
+        headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"StoryDrop/1.0"},
         method="POST")
     with opener.open(req,timeout=110) as response:
         raw=response.read(2*1024*1024+1)
@@ -62,8 +62,14 @@ def stories(name, maximum=3):
         with lock: lookup_cache[name]=(time.monotonic()+300,result)
         return 200,result
     except urllib.error.HTTPError as e:
-        print("GIS_HTTP",e.code,flush=True)
-        messages={400:"تعذر قبول رابط الحساب",401:"مفتاح الخدمة غير صالح أو غير مفعل",402:"الرصيد التجريبي غير كاف",422:"لا توجد ستوري عامة متاحة أو تعذر الوصول للحساب",429:"خدمة الستوري مشغولة حالياً"}
+        detail="unknown"
+        try:
+            body=json.loads(e.read(4096))
+            code=str(body.get("code",""))
+            if re.fullmatch(r"[A-Z0-9_]{1,80}",code): detail=code
+        except Exception: pass
+        print("GIS_HTTP",e.code,"code",detail,"content_type",e.headers.get_content_type(),flush=True)
+        messages={400:"تعذر قبول رابط الحساب",401:"مفتاح الخدمة غير صالح أو غير مفعل",402:"الرصيد التجريبي غير كاف",403:"رفضت خدمة GetInSaver طلب الخادم (403)",422:"لا توجد ستوري عامة متاحة أو تعذر الوصول للحساب",429:"خدمة الستوري مشغولة حالياً"}
         return (e.code if e.code in messages else 502),{"error":messages.get(e.code,"خدمة جلب الستوري غير متاحة")}
     except Exception as e:
         print("GIS_ERROR",type(e).__name__,flush=True)
