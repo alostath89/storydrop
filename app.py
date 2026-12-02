@@ -1,4 +1,4 @@
-import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil
+import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -24,18 +24,37 @@ main{width:min(1060px,100%);margin:auto;padding:0 28px 28px}header{direction:ltr
 @media(max-width:760px){#results{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{padding:52px 0 27px}}
 @media(max-width:520px){main{padding:0 17px 20px}header{padding:19px 0}.brand{font-size:21px}.brand-mark{width:34px;height:34px}.hero h1{font-size:clamp(38px,10vw,50px)}.hero{padding:46px 0 25px}.hero p{font-size:13px}.panel{padding:17px;border-radius:21px}.search form{flex-direction:column}.cta{height:55px;min-height:55px}.feature-line{gap:13px;font-size:10px}.loader{border-radius:24px}.stage{height:260px}.ring.r1{width:238px;height:238px}.frame.f1{--x:-140px;--y:-50px}.frame.f2{--x:89px;--y:-82px}.frame.f3{--x:91px;--y:33px}.stats{grid-template-columns:repeat(2,1fr)}#results{gap:9px}article{border-radius:15px;padding:7px}.media-wrap{border-radius:10px}.item-title{font-size:10px}footer{flex-direction:column;align-items:center;margin-top:36px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}.frame{transform:translate(var(--x),var(--y)) rotate(var(--r))}.track:after{width:60%;transform:none}.ring.scan{transform:translate(-50%,-50%)}}
+.input-wrap input{padding-right:102px}.input-wrap .paste{position:absolute;right:7px;top:7px;bottom:7px;display:flex;align-items:center;justify-content:center;gap:5px;padding:0 11px;background:#25213b;border:1px solid #b49aff38;border-radius:11px;color:#d5c5ff;font-size:12px;font-weight:750;transition:background .2s;white-space:nowrap}.input-wrap .paste svg{position:static;transform:none;width:16px;height:16px;color:inherit}.paste:hover{background:#392c56}.paste:disabled{opacity:.5}#results{align-items:start}.media-wrap{background:linear-gradient(150deg,#242039,#0b0c14 65%)}@media(max-width:520px){.input-wrap input{font-size:16px;padding-right:98px}.input-wrap .paste{padding:0 9px}}
 </style>
 </head>
 <body><div class="bg-grid" aria-hidden="true"></div><main>
 <header><div class="brand"><div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="5"/><path d="M12 7v9m-3.5-3.5L12 16l3.5-3.5"/></svg></div>storydrop<em>.</em></div><span class="header-label"><b></b>أداة للستوريات العامة</span></header>
 <section class="hero"><div class="halo" aria-hidden="true"></div><div class="kicker"><i></i>STORY DOWNLOADER</div><h1>لا تخلي الستوري تفوتك<span>احفظ اللحظة.</span></h1><p>اسم المستخدم هو كل اللي بتحتاجه. اكتشف الستوري المتاحة واحفظ الصور والفيديوهات المسموح لك بحفظها.</p></section>
-<section class="panel search"><label for="name">اسم مستخدم إنستغرام</label><form><div class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17 7h.01" stroke-width="3" stroke-linecap="round"/></svg><input id="name" placeholder="@username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="31" required></div><button class="cta" type="submit"><span id="button-label">اكتشف الستوري</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg></button></form><p class="hint">للمحتوى الخاص بك أو الذي لديك إذن بحفظه. الحسابات الخاصة غير مدعومة. النتائج حسب حد الخدمة والرصيد.</p></section>
+<section class="panel search"><label for="name">اسم مستخدم إنستغرام</label><form><div class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17 7h.01" stroke-width="3" stroke-linecap="round"/></svg><input id="name" placeholder="@username أو رابط الحساب" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required><button id="paste" class="paste" type="button" aria-label="لصق اسم المستخدم أو رابط الحساب"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="3"/><rect x="9" y="2" width="6" height="6" rx="2"/><path d="M9 13h6m-6 4h4"/></svg><span>لصق</span></button></div><button class="cta" type="submit"><span id="button-label">اكتشف الستوري</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg></button></form><p class="hint">للمحتوى الخاص بك أو الذي لديك إذن بحفظه. الحسابات الخاصة غير مدعومة. النتائج حسب حد الخدمة والرصيد.</p></section>
 <div class="feature-line"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>بدون تسجيل دخول للزائر</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>صور وفيديوهات</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>تحميل مباشر</span></div>
 <section id="loader" class="loader" hidden aria-label="جاري انتظار استجابة الخدمة"><div class="loader-top"><span class="live"><i></i><span id="live-label">LIVE REQUEST</span></span><span id="elapsed" class="elapsed">00:00</span></div><div class="stage" aria-hidden="true"><canvas class="particles" id="particles"></canvas><div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><div class="ring scan"></div><div class="ring dot-ring"></div><div class="frame f1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 5"/></svg></div><div class="frame f2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m10 8 6 4-6 4z"/></svg></div><div class="frame f3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg></div><div class="scanner"><svg id="scanner-icon" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M9 22v-8a5 5 0 0 1 5-5h8m20 0h8a5 5 0 0 1 5 5v8m0 20v8a5 5 0 0 1-5 5h-8m-20 0h-8a5 5 0 0 1-5-5v-8"/><circle cx="32" cy="32" r="13"/><circle cx="32" cy="32" r="5"/></svg><i class="scanline"></i></div></div><div id="loader-account" class="loader-account"></div><h2 id="loader-title" role="status" aria-live="polite">لحظات وتظهر الستوري</h2><p class="sub" id="loader-tip">جاري انتظار الرد من خدمة جلب المحتوى.</p><div class="track" aria-label="الطلب قيد التنفيذ" role="progressbar"></div><div class="loader-bottom">وقت الانتظار الفعلي · قد يستغرق تجهيز الفيديوهات وقتاً أطول</div></section>
 <div id="status" role="status" aria-live="polite"></div><section id="info" hidden class="panel"></section><div id="results"></div><footer><span>StoryDrop · مشروع تعليمي مستقل</span><span>BUILT FOR THE MOMENT.</span></footer></main>
 <script>
 'use strict';
-const form=document.querySelector('form'),btn=form.querySelector('button'),input=document.querySelector('#name'),status=document.querySelector('#status'),results=document.querySelector('#results'),info=document.querySelector('#info'),loader=document.querySelector('#loader'),elapsed=document.querySelector('#elapsed'),title=document.querySelector('#loader-title'),tip=document.querySelector('#loader-tip'),canvas=document.querySelector('#particles'),buttonLabel=document.querySelector('#button-label'),liveLabel=document.querySelector('#live-label');
+const form=document.querySelector('form'),btn=form.querySelector('button[type="submit"]'),paste=document.querySelector('#paste'),input=document.querySelector('#name'),status=document.querySelector('#status'),results=document.querySelector('#results'),info=document.querySelector('#info'),loader=document.querySelector('#loader'),elapsed=document.querySelector('#elapsed'),title=document.querySelector('#loader-title'),tip=document.querySelector('#loader-tip'),canvas=document.querySelector('#particles'),buttonLabel=document.querySelector('#button-label'),liveLabel=document.querySelector('#live-label');
+function normalizeName(value){
+ let v=value.trim();
+ if(/^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\//i.test(v)){
+  try{const u=new URL(/^https?:\/\//i.test(v)?v:'https://'+v);if(!['instagram.com','www.instagram.com','m.instagram.com'].includes(u.hostname.toLowerCase()))return '';
+   const parts=u.pathname.split('/').filter(Boolean);
+   v=parts[0]==='stories'?(parts[1]||''):(parts.length===1?parts[0]:'');
+   if(['p','reel','reels','explore','accounts','stories','direct'].includes(v.toLowerCase()))return '';
+  }catch{return ''}
+ }
+ v=v.replace(/^@/,'');return /^[a-zA-Z0-9._]{1,30}$/.test(v)?v:'';
+}
+let pasteTimer;
+function pasteLabel(msg){paste.querySelector('span').textContent=msg;clearTimeout(pasteTimer);pasteTimer=setTimeout(()=>{paste.querySelector('span').textContent='لصق'},1800)}
+paste.addEventListener('click',async()=>{
+ try{if(!navigator.clipboard?.readText)throw Error();const value=await navigator.clipboard.readText();const name=normalizeName(value);if(!name){status.className='error';status.textContent='انسخ اسم مستخدم أو رابط حساب إنستغرام أولاً.';return}input.value=name;status.textContent='';status.className='';pasteLabel('تم اللصق');}
+ catch{input.focus();status.className='';status.textContent='اضغط مطولاً على خانة البحث واختر لصق إذا لم يسمح المتصفح باللصق المباشر.'}
+});
+input.addEventListener('paste',e=>{const name=normalizeName(e.clipboardData?.getData('text')||'');if(name){e.preventDefault();input.value=name;status.textContent='';status.className='';pasteLabel('تم اللصق')}});
 const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let animationFrame=0,clock=0,started=0;
 const tips=['جاري انتظار الرد من خدمة جلب المحتوى.','يمكن حفظ الصور والفيديوهات من النتائج المتاحة.','يتم تجهيز الملفات قبل عرضها حتى تكون قابلة للتشغيل.','الفيديوهات الكبيرة قد تحتاج وقتاً أطول من الصور.'];
@@ -58,13 +77,13 @@ const stats=node('div','stats');for(const [label,value] of [['النتائج',al
 if(d.limit_reached)info.append(node('p','limit-note','وصل الطلب إلى الحد المتاح ('+d.request_limit+'). قد توجد ستوريات إضافية.'));
 details(info,'بيانات استجابة API',d.api||{});status.textContent=all.length?'':'لم تظهر أي ستوري متاحة.';
 all.forEach((i,index)=>{const c=node('article');c.style.setProperty('--delay',Math.min(index*55,440)+'ms');const h=node('div','item-title');h.append(node('b','',i.type==='video'?'فيديو':i.type==='image'?'صورة':i.type),node('span','',String(index+1).padStart(2,'0')+' / '+String(all.length).padStart(2,'0')));c.append(h);const wrap=node('div','media-wrap');
-if(i.available){const m=document.createElement(i.type==='video'?'video':'img');if(i.type==='video'){m.controls=true;m.playsInline=true;m.preload='none'}else{m.loading='lazy';m.alt='Story '+(index+1)}m.onerror=()=>{wrap.append(node('div','unavailable','تعذر تشغيل المعاينة'));m.hidden=true};m.src=i.preview;wrap.append(m);c.append(wrap);if(i.size_bytes)c.append(node('div','media-meta',(i.size_bytes/1048576).toFixed(2)+' MB · '+(i.mime||'')));const a=node('a','download','تحميل الملف ↓');a.href=i.download;c.append(a)}
-else{wrap.append(node('div','unavailable',i.error||'الوسائط غير متاحة'));c.append(wrap)}details(c,'بيانات الستوري',i.metadata||{});results.append(c)});
+if(i.available){const m=document.createElement(i.type==='video'?'video':'img');if(i.type==='video'){m.controls=true;m.playsInline=true;m.preload='none';m.poster=i.preview.replace('/api/media/','/api/poster/');m.addEventListener('play',()=>{for(const other of results.querySelectorAll('video'))if(other!==m)other.pause()})}else{m.loading='lazy';m.alt='Story '+(index+1)}m.onerror=()=>{wrap.append(node('div','unavailable','تعذر تشغيل المعاينة'));m.hidden=true};m.src=i.preview;wrap.append(m);c.append(wrap);if(i.size_bytes)c.append(node('div','media-meta',(i.size_bytes/1048576).toFixed(2)+' MB · '+(i.mime||'')));const a=node('a','download','تحميل الملف ↓');a.href=i.download;c.append(a)}
+else{wrap.append(node('div','unavailable',i.error||'الوسائط غير متاحة'));c.append(wrap)}results.append(c)});
 requestAnimationFrame(()=>info.scrollIntoView({behavior:reduce?'auto':'smooth',block:'nearest'}));
 }
-form.addEventListener('submit',async e=>{e.preventDefault();if(btn.disabled)return;const name=input.value.trim().replace(/^@/,'');if(!/^[a-zA-Z0-9._]{1,30}$/.test(name)){status.className='error';status.textContent='اكتب اسم مستخدم إنستغرام صحيحاً.';return}
-results.replaceChildren();info.replaceChildren();info.hidden=true;status.className='';status.textContent='';btn.disabled=true;input.disabled=true;buttonLabel.textContent='جاري البحث…';begin(name);
-try{const response=await fetch('/api/stories?username='+encodeURIComponent(name),{cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'تعذر الاتصال بالخدمة');await end(true);showResults(data)}catch(error){await end(false);status.className='error';status.textContent=error.message||'تعذر جلب الستوري.'}finally{btn.disabled=false;input.disabled=false;buttonLabel.textContent='اكتشف الستوري'}});
+form.addEventListener('submit',async e=>{e.preventDefault();if(btn.disabled)return;const name=normalizeName(input.value);if(!name){status.className='error';status.textContent='اكتب اسم مستخدم إنستغرام صحيحاً.';return}
+results.replaceChildren();info.replaceChildren();info.hidden=true;status.className='';status.textContent='';btn.disabled=true;input.disabled=true;paste.disabled=true;input.value=name;buttonLabel.textContent='جاري البحث…';begin(name);
+try{const response=await fetch('/api/stories?username='+encodeURIComponent(name),{cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'تعذر الاتصال بالخدمة');await end(true);showResults(data)}catch(error){await end(false);status.className='error';status.textContent=error.message||'تعذر جلب الستوري.'}finally{btn.disabled=false;input.disabled=false;paste.disabled=false;buttonLabel.textContent='اكتشف الستوري'}});
 window.addEventListener('pagehide',()=>{clearInterval(clock);cancelAnimationFrame(animationFrame)});
 </script></body></html>"""
 cache={}
@@ -198,9 +217,41 @@ def stories(name, maximum=20):
 def startup_probe():
     # No paid lookup on restart; deterministic range/metadata smoke checks only.
     print("STORYDROP_ALL_ENABLED max_results=20",flush=True)
+    try:
+        import imageio_ffmpeg
+        exe=imageio_ffmpeg.get_ffmpeg_exe()
+        path=os.path.join(MEDIA_DIR,"poster_test.mp4")
+        subprocess.run([exe,"-v","error","-f","lavfi","-i","color=c=purple:s=160x284:r=10","-t","0.5","-c:v","mpeg4","-y",path],timeout=12,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        b=make_poster("poster_test",path)
+        print("POSTER_SMOKE_OK",len(b),flush=True)
+        for f in (path,os.path.join(MEDIA_DIR,"poster_test.jpg")):
+            try: os.unlink(f)
+            except OSError: pass
+    except Exception as e: print("POSTER_SMOKE_FAIL",type(e).__name__,flush=True)
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 opener=urllib.request.build_opener(NoRedirect())
+poster_slots=threading.BoundedSemaphore(2)
+poster_lock=threading.Lock()
+def make_poster(token,path):
+    target=os.path.join(MEDIA_DIR,token+".jpg")
+    if os.path.isfile(target):
+        with open(target,"rb") as f: return f.read(512*1024)
+    if not poster_slots.acquire(timeout=12): raise TimeoutError("Poster busy")
+    try:
+        import imageio_ffmpeg
+        exe=imageio_ffmpeg.get_ffmpeg_exe()
+        cmd=[exe,"-hide_banner","-loglevel","error","-nostdin","-protocol_whitelist","file,pipe","-threads","1","-ss","0.15","-i",path,"-frames:v","1","-vf","scale=360:640:force_original_aspect_ratio=decrease","-threads","1","-q:v","4","-f","image2pipe","-vcodec","mjpeg","pipe:1"]
+        result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+        b=result.stdout
+        if not b:
+            del cmd[cmd.index("-ss"):cmd.index("-ss")+2]
+            b=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True).stdout
+        if not b.startswith(b"\xff\xd8") or len(b)>512*1024: raise ValueError("Invalid poster")
+        with poster_lock:
+            with open(target,"wb") as f:f.write(b)
+        return b
+    finally: poster_slots.release()
 class Handler(BaseHTTPRequestHandler):
     def send(self, code, body, mime):
         self.send_response(code);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body)
@@ -219,8 +270,9 @@ class Handler(BaseHTTPRequestHandler):
             for k,v in list(cache.items()):
                 if v[1]<now:
                     cache.pop(k,None)
-                    try: os.unlink(v[0])
-                    except OSError: pass
+                    for file in (v[0],v[0]+".jpg"):
+                        try: os.unlink(file)
+                        except OSError: pass
             for k,v in list(lookup_cache.items()):
                 if v[0]<now: lookup_cache.pop(k,None)
             for k,v in list(last.items()):
@@ -240,6 +292,17 @@ class Handler(BaseHTTPRequestHandler):
                 print("Instagram request failed:",type(e).__name__,flush=True)
                 return self.j(502,{"error":"تعذر الاتصال بخدمة الستوري الخارجية"})
             return self.j(code,result)
+        if p.path.startswith("/api/poster/"):
+            token=p.path.rsplit("/",1)[-1]
+            if not re.fullmatch(r"[a-f0-9]{32}",token): return self.j(404,{"error":"غير موجود"})
+            with lock: item=cache.get(token)
+            if not item or item[2]!="video/mp4": return self.j(404,{"error":"غير موجود"})
+            try:
+                b=make_poster(token,item[0])
+                return self.send(200,b,"image/jpeg")
+            except Exception as e:
+                print("POSTER_ERROR",type(e).__name__,flush=True)
+                return self.j(502,{"error":"تعذر استخراج الغلاف"})
         if p.path.startswith("/api/media/"):
             with lock: item=cache.get(p.path.rsplit("/",1)[-1])
             if not item: return self.j(404,{"error":"انتهت صلاحية الرابط"})
