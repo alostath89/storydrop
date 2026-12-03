@@ -129,7 +129,7 @@ def page_en(page):
     page=PATTERN.sub(lambda m:TRANSLATIONS[m.group(0)],page)
     page=page.replace('lang="ar" dir="rtl"','lang="en" dir="ltr"',1)
     page=page.replace("sitekey,action:'media_lookup'","sitekey,language:'en',action:'media_lookup'")
-    page=page.replace("'Content-Type':'application/json'","'Content-Type':'application/json','Accept-Language':'en'")
+    page=page.replace("'Accept-Language':'ar'","'Accept-Language':'en'")
     return page
 
 def response_en(data):
