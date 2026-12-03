@@ -1,5 +1,6 @@
 import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil, subprocess
 import ipaddress
+import seo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -373,12 +374,14 @@ def make_poster(token,path):
     finally: poster_slots.release()
 class Handler(BaseHTTPRequestHandler):
     def send(self, code, body, mime):
-        self.send_response(code);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(body)
+        self.send_response(code);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff")
+        if urllib.parse.urlsplit(self.path).path.startswith("/api/") or (mime.startswith("text/html") and not seo.index_enabled()): self.send_header("X-Robots-Tag","noindex, nofollow")
+        self.end_headers()
+        if self.command!="HEAD": self.wfile.write(body)
     def j(self,code,data):
         self.send(code,json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8")
     def do_HEAD(self):
-        if urllib.parse.urlsplit(self.path).path.startswith("/api/media/"): return self.do_GET()
-        self.send_response(200 if self.path=="/" else 404);self.end_headers()
+        return self.do_GET()
     def do_POST(self):
         if self.path!="/api/resolve": return self.j(404,{"error":"غير موجود"})
         ip=current_ip(self)
@@ -414,7 +417,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p=urllib.parse.urlsplit(self.path)
         q=urllib.parse.parse_qs(p.query)
-        if p.path=="/": return self.send(200,PAGE.encode(),"text/html; charset=utf-8")
+        if p.path in seo.ROUTES: return self.send(200,seo.render(PAGE,p.path).encode(),"text/html; charset=utf-8")
+        if p.path=="/robots.txt": return self.send(200,seo.robots().encode(),"text/plain; charset=utf-8")
+        if p.path=="/sitemap.xml": return self.send(200,seo.sitemap().encode(),"application/xml; charset=utf-8")
         if p.path=="/api/config": return self.j(200,{"sitekey":os.getenv("TURNSTILE_SITE_KEY","") if os.getenv("TURNSTILE_SECRET_KEY") and os.getenv("TURNSTILE_HOSTNAME") else ""})
         if p.path=="/api/status": return self.j(200,{"service":"StoryDrop","status":"online"})
         now=time.monotonic()
@@ -466,6 +471,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Accept-Ranges","bytes")
             if status==206: self.send_header("Content-Range",f"bytes {start}-{end}/{size}")
             self.send_header("Cache-Control","private, max-age=60")
+            self.send_header("X-Robots-Tag","noindex, nofollow, noarchive")
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Disposition",('attachment' if "download" in q else 'inline')+'; filename="story.'+exts[mime]+'"')
             self.end_headers()
