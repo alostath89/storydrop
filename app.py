@@ -1,4 +1,5 @@
 import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil, subprocess
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -157,35 +158,128 @@ def public_metadata(value):
                 and (not re.search(r"url|link",str(k),re.I) or k=="source_url")}
     if isinstance(value,list): return [public_metadata(v) for v in value]
     return value
-def resolve_available(name,maximum):
+# Security limits are per running instance; use durable shared storage before scaling.
+TURNSTILE_ACTION="media_lookup"
+DAILY_CREDIT_CAP=max(0,int(os.getenv("DAILY_CREDIT_CAP","200")))
+rate_window={}
+inflight={}
+budget_day=""
+budget_spent=0
+budget_reserved=0
+def verify_human(token):
+    secret=os.getenv("TURNSTILE_SECRET_KEY","").strip()
+    host=os.getenv("TURNSTILE_HOSTNAME","").strip().lower()
+    if not secret or not host or not isinstance(token,str) or not 1<=len(token)<=2048: return False
+    req=urllib.request.Request("https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=urllib.parse.urlencode({"secret":secret,"response":token}).encode(),
+        headers={"Content-Type":"application/x-www-form-urlencoded"},method="POST")
+    try:
+        with opener.open(req,timeout=10) as res: result=json.loads(res.read(65536))
+        return result.get("success") is True and result.get("hostname","").lower()==host and result.get("action")==TURNSTILE_ACTION
+    except Exception: return False
+def current_ip(handler):
+    # Render appends the direct connecting address to X-Forwarded-For.
+    raw=handler.headers.get("X-Forwarded-For","").rsplit(",",1)[-1].strip() if os.getenv("RENDER")=="true" else handler.client_address[0]
+    try: return str(ipaddress.ip_address(raw))
+    except ValueError: return handler.client_address[0]
+def allow_request(ip):
+    now=time.monotonic()
+    with lock:
+        for k,v in list(rate_window.items()):
+            v[:]=[t for t in v if now-t<600]
+            if not v: rate_window.pop(k,None)
+        if len(rate_window)>=5000 and ip not in rate_window: return False
+        recent=rate_window.setdefault(ip,[])
+        if len(recent)>=5: return False
+        recent.append(now)
+        return True
+def reserve_budget(cost,maximum):
+    global budget_day,budget_spent,budget_reserved
+    day=time.strftime("%Y-%m-%d",time.gmtime())
+    with lock:
+        if day!=budget_day:
+            budget_day=day;budget_spent=0
+        allowed=min(maximum,max(0,DAILY_CREDIT_CAP-budget_spent-budget_reserved)//cost)
+        budget_reserved+=allowed*cost
+        return allowed
+def settle_budget(reserved,used):
+    global budget_reserved,budget_spent
+    with lock:
+        budget_reserved=max(0,budget_reserved-reserved)
+        budget_spent+=used
+def normalize_target(value):
+    if not isinstance(value,str) or len(value)>2048: return None
+    value=value.strip()
+    if re.fullmatch(r"@?[a-zA-Z0-9._]{1,30}",value):
+        name=value.lstrip("@").lower()
+        if name in ("p","reel","reels","explore","accounts","stories","direct","highlights"): return None
+        return ("instagram-story","https://www.instagram.com/stories/"+name+"/","@"+name,20,2)
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://",value): value="https://"+value
+    try:
+        u=urllib.parse.urlsplit(value)
+        if u.scheme not in ("https","http") or u.username or u.password or u.port is not None or u.fragment: return None
+        host=(u.hostname or "").lower()
+        path=u.path
+    except ValueError: return None
+    if not re.fullmatch(r"/[a-zA-Z0-9@._/-]+/?",path) or "//" in path or any(p in (".","..") for p in path.split("/")): return None
+    p=path.strip("/").split("/")
+    if host in ("instagram.com","www.instagram.com","m.instagram.com"):
+        base="https://www.instagram.com/"
+        if len(p)==2 and p[0] in ("p","reel") and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}",p[1]):
+            return ("instagram",base+p[0]+"/"+p[1]+"/","Instagram "+("Reel" if p[0]=="reel" else "Post"),1 if p[0]=="reel" else 20,1)
+        if len(p)==3 and p[:2]==["stories","highlights"] and p[2].isdigit():
+            return ("instagram-highlight",base+"/".join(p)+"/","Instagram Highlights",20,2)
+        if len(p) in (2,3) and p[0]=="stories" and (len(p)==2 or p[2].isdigit()):
+            if p[1].lower() in ("highlights","stories"): return None
+            name=normalize_target(p[1])
+            if not name:return None
+            return (name[0],name[1]+(p[2]+"/" if len(p)==3 else ""),name[2],1 if len(p)==3 else 20,2)
+        if len(p)==1:return normalize_target(p[0])
+    if host in ("tiktok.com","www.tiktok.com","m.tiktok.com") and len(p)==3 and p[0].startswith("@") and p[1]=="video" and p[2].isdigit():
+        return ("tiktok","https://www.tiktok.com/"+"/".join(p),"TikTok",1,1)
+    if host in ("x.com","www.x.com","twitter.com","www.twitter.com") and len(p)==3 and p[1]=="status" and p[2].isdigit():
+        return ("x","https://x.com/"+"/".join(p),"X",20,1)
+    if host in ("pinterest.com","www.pinterest.com") and len(p)==2 and p[0]=="pin" and p[1].isdigit():
+        return ("pinterest","https://www.pinterest.com/"+"/".join(p)+"/","Pinterest",20,1)
+    if host=="pin.it" and len(p)==1 and re.fullmatch(r"[a-zA-Z0-9]+",p[0]):
+        return ("pinterest","https://pin.it/"+p[0],"Pinterest",20,1)
+    if host=="t.me" and len(p)==2 and p[1].isdigit() and re.fullmatch(r"[a-zA-Z0-9_]{1,64}",p[0]):
+        return ("telegram","https://t.me/"+"/".join(p),"Telegram",20,2)
+    return None
+def resolve_available(target,maximum):
     # Provider reserves 2 credits for each requested item. A 402 does not charge.
     for limit in range(maximum,0,-1):
-        try: return provider_payload(name,limit),limit
+        try: return provider_payload(target,limit),limit
         except urllib.error.HTTPError as e:
             if e.code!=402 or limit==1: raise
             e.close()
     raise ValueError("No credits")
-def provider_payload(name, maximum):
+def provider_payload(target, maximum):
     key=os.getenv("GIS_KEY","").strip()
     if not key: raise RuntimeError("Missing provider key")
     req=urllib.request.Request("https://developers.getinsaver.com/v1/resolve",
-        data=json.dumps({"service":"instagram-story","url":"https://www.instagram.com/stories/"+name+"/","max_results":maximum}).encode(),
+        data=json.dumps({"service":target[0],"url":target[1],"max_results":maximum}).encode(),
         headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"StoryDrop/1.0"},
         method="POST")
     with opener.open(req,timeout=130) as response:
         raw=response.read(2*1024*1024+1)
         if len(raw)>2*1024*1024: raise ValueError("Oversize response")
         return json.loads(raw)
-def stories(name, maximum=20):
-    name=name.lower()
+def stories(target):
+    service,name,label,maximum,cost=target
+    key=(service,name)
     with lock:
-        found=lookup_cache.get(name)
+        found=lookup_cache.get(key)
         if found and found[0]>time.monotonic() and all(not i["available"] or i["preview"].rsplit("/",1)[-1] in cache for i in found[1]["items"]): return 200,found[1]
+    allowed=reserve_budget(cost,maximum)
+    if not allowed: return 429,{"error":"بلغت الخدمة الحد اليومي، حاول لاحقاً"}
+    used=allowed*cost # conservative if upstream outcome is unknown
     try:
-        data,limit=resolve_available(name,min(20,maximum))
-        if data.get("ok") is not True or data.get("service")!="instagram-story" or not isinstance(data.get("items"),list):
+        data,limit=resolve_available(target,allowed)
+        if data.get("ok") is not True or data.get("service")!=service or not isinstance(data.get("items"),list):
             raise ValueError("Invalid response schema")
         rows=data["items"]
+        used=min(allowed*cost,max(0,int(data.get("credits_used",len(rows)*cost))))
         print("GIS_RESULT",len(rows),"credits",data.get("credits_used"),"request_limit",limit,flush=True)
         def make_item(pair):
             index,row=pair
@@ -209,11 +303,12 @@ def stories(name, maximum=20):
         metadata=data.get("metadata")
         author=metadata.get("author") if isinstance(metadata,dict) else None
         if not isinstance(author,str) or len(author)>150 or author.startswith(("http:","https:")): author=None
-        result={"username":name,"items":items,"author":author,"limit_reached":len(rows)>=limit}
+        result={"label":label,"items":items,"limit_reached":len(rows)>=limit and maximum>1}
         print("GIS_ALL_CHECK",len(rows),"ready",sum(i["available"] for i in items),"limit",limit,flush=True)
-        with lock: lookup_cache[name]=(time.monotonic()+300,result)
+        with lock: lookup_cache[key]=(time.monotonic()+300,result)
         return 200,result
     except urllib.error.HTTPError as e:
+        if e.code in (400,401,402,403,422,429): used=0
         detail="unknown"
         try:
             body=json.loads(e.read(4096))
@@ -225,7 +320,9 @@ def stories(name, maximum=20):
         return (e.code if e.code in messages else 502),{"error":messages.get(e.code,"خدمة جلب الستوري غير متاحة")}
     except Exception as e:
         print("GIS_ERROR",type(e).__name__,flush=True)
-        return 502,{"error":"تعذر الاتصال بخدمة الستوري"}
+        return 502,{"error":"تعذر الاتصال بخدمة المحتوى"}
+    finally:
+        settle_budget(allowed*cost,used)
 def startup_probe():
     # No paid lookup on restart; deterministic range/metadata smoke checks only.
     print("STORYDROP_ALL_ENABLED max_results=20",flush=True)
@@ -272,10 +369,43 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         if urllib.parse.urlsplit(self.path).path.startswith("/api/media/"): return self.do_GET()
         self.send_response(200 if self.path=="/" else 404);self.end_headers()
+    def do_POST(self):
+        if self.path!="/api/resolve": return self.j(404,{"error":"غير موجود"})
+        ip=current_ip(self)
+        if not allow_request(ip): return self.j(429,{"error":"حاول بعد قليل"})
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<length<=8192 or self.headers.get_content_type()!="application/json": raise ValueError()
+            payload=json.loads(self.rfile.read(length))
+            target=normalize_target(payload.get("value"))
+            token=payload.get("token")
+        except Exception: return self.j(400,{"error":"طلب غير صالح"})
+        if not target: return self.j(400,{"error":"الرابط أو اسم المستخدم غير مدعوم"})
+        if not os.getenv("TURNSTILE_SECRET_KEY") or not os.getenv("TURNSTILE_SITE_KEY") or not os.getenv("TURNSTILE_HOSTNAME"):
+            return self.j(503,{"error":"التحقق الأمني غير مفعّل بعد"})
+        if not verify_human(token): return self.j(403,{"error":"أعد التحقق الأمني قبل البحث"})
+        key=target[:2]
+        with lock:
+            f=inflight.get(key)
+            if f is None:
+                if not slots.acquire(False): return self.j(429,{"error":"الخدمة مشغولة، حاول بعد قليل"})
+                f=workers.submit(stories,target)
+                inflight[key]=f
+                owner=True
+            else: owner=False
+        if owner:
+            def done(future):
+                with lock: inflight.pop(key,None)
+                slots.release()
+            f.add_done_callback(done)
+        try: code,result=f.result(timeout=240)
+        except Exception: return self.j(502,{"error":"تعذر تجهيز المحتوى"})
+        return self.j(code,result)
     def do_GET(self):
         p=urllib.parse.urlsplit(self.path)
         q=urllib.parse.parse_qs(p.query)
         if p.path=="/": return self.send(200,PAGE.encode(),"text/html; charset=utf-8")
+        if p.path=="/api/config": return self.j(200,{"sitekey":os.getenv("TURNSTILE_SITE_KEY","") if os.getenv("TURNSTILE_SECRET_KEY") and os.getenv("TURNSTILE_HOSTNAME") else ""})
         if p.path=="/api/status": return self.j(200,{"service":"StoryDrop","status":"online"})
         now=time.monotonic()
         with lock:
@@ -289,21 +419,7 @@ class Handler(BaseHTTPRequestHandler):
                 if v[0]<now: lookup_cache.pop(k,None)
             for k,v in list(last.items()):
                 if now-v>60: last.pop(k,None)
-        if p.path=="/api/stories":
-            name=q.get("username",[""])[0].strip().removeprefix("@")
-            if not re.fullmatch(r"[a-zA-Z0-9._]{1,30}",name): return self.j(400,{"error":"اسم المستخدم غير صالح"})
-            ip=self.client_address[0]
-            with lock:
-                if now-last.get(ip,-100)<5: return self.j(429,{"error":"حاول بعد قليل"})
-                last[ip]=now
-            if not slots.acquire(False): return self.j(429,{"error":"الخادم مشغول، حاول بعد قليل"})
-            f=workers.submit(stories,name)
-            f.add_done_callback(lambda _:slots.release())
-            try: code,result=f.result(timeout=240)
-            except Exception as e:
-                print("Instagram request failed:",type(e).__name__,flush=True)
-                return self.j(502,{"error":"تعذر الاتصال بخدمة الستوري الخارجية"})
-            return self.j(code,result)
+        if p.path in ("/api/stories","/api/resolve"): return self.j(405,{"error":"استخدم التحقق الأمني عبر صفحة الموقع"})
         if p.path.startswith("/api/poster/"):
             token=p.path.rsplit("/",1)[-1]
             if not re.fullmatch(r"[a-f0-9]{32}",token): return self.j(404,{"error":"غير موجود"})
