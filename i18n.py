@@ -128,7 +128,7 @@ PATTERN=re.compile("|".join(re.escape(s) for s in sorted(TRANSLATIONS,key=len,re
 def page_en(page):
     page=PATTERN.sub(lambda m:TRANSLATIONS[m.group(0)],page)
     page=page.replace('lang="ar" dir="rtl"','lang="en" dir="ltr"',1)
-    page=page.replace("sitekey,action:'media_lookup'","sitekey,language:'en',action:'media_lookup'")
+    page=page.replace("sitekey,language:'ar',action:'media_lookup'","sitekey,language:'en',action:'media_lookup'")
     page=page.replace("'Accept-Language':'ar'","'Accept-Language':'en'")
     return page
 
