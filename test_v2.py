@@ -119,4 +119,31 @@ class SEOTests(unittest.TestCase):
             self.assertIn("Disallow: /api/",seo.robots())
             self.assertIsNone(seo.render(app.PAGE,"/missing"))
 
+class EnglishTests(unittest.TestCase):
+    def test_full_ui_translated(self):
+        import i18n,seo,re
+        html=i18n.page_en(app.PAGE)
+        self.assertIsNone(re.search(r"[\u0600-\u06ff]",html))
+        self.assertIn("lang=\"en\" dir=\"ltr\"",html)
+        self.assertIn("'Accept-Language':'en'",html)
+        self.assertIn("language:'en'",html)
+        self.assertIn("How to copy a TikTok link",html)
+        self.assertIn("Verification successful",html)
+        self.assertIn("Download file",html)
+        for route in seo.AR_ROUTES:
+            english=seo.english_path(route)
+            self.assertIn(english,seo.ROUTES)
+            a=seo.render(app.PAGE,route)
+            b=seo.render(app.PAGE,english)
+            self.assertIn('hreflang="en" href="'+seo.origin()+english+'"',a)
+            self.assertIn('hreflang="ar" href="'+seo.origin()+route+'"',b)
+            self.assertIn('lang="en" dir="ltr"',b)
+            self.assertIn('href="'+route+'" lang="ar"',b)
+        self.assertIn('id="verification"',seo.render(app.PAGE,"/en"))
+        self.assertIn('selectPlatform("TikTok");',seo.render(app.PAGE,"/en/tiktok"))
+    def test_error_translation(self):
+        import i18n
+        self.assertEqual(i18n.response_en({"error":"التحقق الأمني غير مفعّل بعد"})["error"],"Human verification is not configured yet")
+        self.assertEqual(i18n.response_en({"items":[{"error":"تعذر جلب ملف الوسائط"}]})["items"][0]["error"],"Could not retrieve the media file.")
+
 if __name__=="__main__":unittest.main()
