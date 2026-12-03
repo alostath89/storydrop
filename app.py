@@ -1,6 +1,7 @@
 import os, json, re, time, threading, uuid, urllib.request, urllib.parse, urllib.error, tempfile, shutil, subprocess
 import ipaddress
 import seo
+import i18n
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
@@ -379,6 +380,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command!="HEAD": self.wfile.write(body)
     def j(self,code,data):
+        if self.headers.get("Accept-Language","").lower().split(",")[0].startswith("en"): data=i18n.response_en(data)
         self.send(code,json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8")
     def do_HEAD(self):
         return self.do_GET()
