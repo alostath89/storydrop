@@ -88,4 +88,35 @@ class HandlerTests(unittest.TestCase):
             for i in range(2): self.assertEqual(self.request("/api/resolve",{"value":"https://instagram.com/reel/ABC/","token":"mock"})[0],200)
             self.assertEqual(upstream.call_count,1)
 
+class SEOTests(unittest.TestCase):
+    def test_preview_noindex_and_no_sitemap_urls(self):
+        import seo
+        with patch.dict(os.environ,{"PUBLIC_ORIGIN":"https://storydrop-v2-preview.onrender.com","SEO_INDEX_ENABLED":"true"}):
+            self.assertFalse(seo.index_enabled())
+            self.assertIn('name="robots" content="noindex,follow"',seo.render(app.PAGE,"/"))
+            self.assertNotIn("<loc>",seo.sitemap())
+            self.assertIn("Allow: /",seo.robots())
+    def test_public_routes(self):
+        import seo
+        from xml.etree import ElementTree as ET
+        with patch.dict(os.environ,{"PUBLIC_ORIGIN":"https://storydrop.example","SEO_INDEX_ENABLED":"true"}):
+            self.assertTrue(seo.index_enabled())
+            titles=set()
+            for path in seo.ROUTES:
+                html=seo.render(app.PAGE,path)
+                self.assertIn('rel="canonical" href="https://storydrop.example'+path+'"',html)
+                self.assertIn('name="description"',html)
+                self.assertIn('name="robots" content="index,follow',html)
+                self.assertIn('application/ld+json',html)
+                title=html.split('<title>',1)[1].split('</title>',1)[0]
+                self.assertNotIn(title,titles);titles.add(title)
+            for path,service in seo.SERVICES.items():
+                html=seo.render(app.PAGE,path)
+                self.assertIn('<h1>'+service[1],html)
+                self.assertIn(service[4],html)
+                self.assertIn('href="'+path+'"',seo.render(app.PAGE,"/"))
+            self.assertEqual(len(ET.fromstring(seo.sitemap())),len(seo.ROUTES))
+            self.assertIn("Disallow: /api/",seo.robots())
+            self.assertIsNone(seo.render(app.PAGE,"/missing"))
+
 if __name__=="__main__":unittest.main()
